@@ -15,6 +15,7 @@ from typing import Any
 
 # Embedded in review bodies so CI jobs can replace only their own annotations.
 REVIEW_MARKER = "<!-- ci:clang-format -->"
+CI_MARKER_PREFIX = "<!-- ci:"
 
 
 def review_marker(check_name: str) -> str:
@@ -691,20 +692,31 @@ class GiteaClient:
         *,
         marker: str = REVIEW_MARKER,
     ) -> int:
-        """Delete previous CI reviews (and their inline comments) for this PR.
+        """Remove previous reviews (and inline comments) created by one CI check.
 
         Gitea has no "update review comments" API that replaces a prior run's
         annotations, so we delete matching reviews owned by the token user.
+        Reviews without ``marker`` (e.g. written manually) are never touched.
         Returns the number of reviews removed.
         """
         self._trace(f"dismiss_previous_reviews pr=#{pr_number} marker={marker!r}")
+        return self._remove_marked_reviews(pr_number, lambda body: marker in body)
+
+    def purge_ci_reviews(self, pr_number: int) -> int:
+        """Remove every review created by any CI check, keeping manual ones."""
+        self._trace(f"purge_ci_reviews pr=#{pr_number}")
+        return self._remove_marked_reviews(
+            pr_number, lambda body: CI_MARKER_PREFIX in body
+        )
+
+    def _remove_marked_reviews(self, pr_number: int, matches) -> int:
         try:
             reviews = self._request(
                 "GET",
                 f"/repos/{self.owner}/{self.repo}/pulls/{pr_number}/reviews",
             )
         except (urllib.error.HTTPError, urllib.error.URLError):
-            self._warn("could not list reviews — skipping dismiss")
+            self._warn("could not list reviews — skipping removal")
             return 0
 
         if not reviews:
@@ -719,17 +731,17 @@ class GiteaClient:
             review_id = review.get("id")
             reviewer = review.get("user") or {}
             body = review.get("body") or ""
-            dismissed = bool(review.get("dismissed"))
-            has_marker = marker in body
+            has_marker = matches(body)
 
             self._debug(
                 f"review id={review_id} reviewer_id={reviewer.get('id')} "
-                f"login={reviewer.get('login')!r} dismissed={dismissed} "
+                f"login={reviewer.get('login')!r} "
+                f"dismissed={bool(review.get('dismissed'))} "
                 f"has_marker={has_marker} body_len={len(body)}"
             )
 
-            if dismissed:
-                continue
+            # Previously dismissed CI reviews are still visible, so they are
+            # removed too.
             if not has_marker:
                 continue
             if user_id is not None and reviewer.get("id") != user_id:
@@ -739,27 +751,42 @@ class GiteaClient:
                 )
                 continue
 
-            try:
-                self._request(
-                    "DELETE",
-                    f"/repos/{self.owner}/{self.repo}/pulls/{pr_number}/reviews/{review_id}",
-                )
-                self._trace(f"deleted review id={review_id}")
+            if self._delete_review(pr_number, review_id):
                 removed += 1
-            except (urllib.error.HTTPError, urllib.error.URLError):
-                # Fall back to dismiss if delete is forbidden.
-                self._warn(f"delete review id={review_id} failed — trying dismiss")
-                try:
-                    self._request(
-                        "POST",
-                        f"/repos/{self.owner}/{self.repo}/pulls/{pr_number}"
-                        f"/reviews/{review_id}/dismissals",
-                        {"message": "Superseded by a newer CI run", "priors": False},
-                    )
-                    self._trace(f"dismissed review id={review_id}")
-                    removed += 1
-                except (urllib.error.HTTPError, urllib.error.URLError):
-                    self._warn(f"could not delete or dismiss review id={review_id}")
 
-        self._trace(f"dismissed/removed {removed} previous review(s)")
+        self._trace(f"removed {removed} previous review(s)")
         return removed
+
+    def _delete_review(self, pr_number: int, review_id: Any) -> bool:
+        base = f"/repos/{self.owner}/{self.repo}/pulls/{pr_number}/reviews/{review_id}"
+        try:
+            self._request("DELETE", base)
+            self._trace(f"deleted review id={review_id}")
+            return True
+        except (urllib.error.HTTPError, urllib.error.URLError):
+            self._warn(f"delete review id={review_id} failed — clearing it instead")
+
+        # Fallback: drop the inline comments, then dismiss what remains.
+        try:
+            comments = self._request("GET", f"{base}/comments") or []
+        except (urllib.error.HTTPError, urllib.error.URLError):
+            comments = []
+        for comment in comments:
+            try:
+                self._request("DELETE", f"{base}/comments/{comment.get('id')}")
+            except (urllib.error.HTTPError, urllib.error.URLError):
+                self._warn(
+                    f"could not delete comment id={comment.get('id')} "
+                    f"of review id={review_id}"
+                )
+        try:
+            self._request(
+                "POST",
+                f"{base}/dismissals",
+                {"message": "Superseded by a newer CI run", "priors": False},
+            )
+            self._trace(f"dismissed review id={review_id}")
+            return True
+        except (urllib.error.HTTPError, urllib.error.URLError):
+            self._warn(f"could not delete or dismiss review id={review_id}")
+            return False

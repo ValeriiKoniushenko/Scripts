@@ -37,6 +37,9 @@ case "$check" in
       --report-path "$RUNNER_TEMP/module-header-report.json" \
       --check-name module-header --description "missing module line(s)"
     ;;
+  purge-reviews)
+    python3 -m scripts.ci.gitea.purge_ci_reviews
+    ;;
   format)
     python3 -m scripts.ci.gitea.check_clang_format "$@"
     ;;
