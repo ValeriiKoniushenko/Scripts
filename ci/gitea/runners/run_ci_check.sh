@@ -29,7 +29,13 @@ case "$check" in
     ;;
   module-header)
     python3 -m scripts.ci.gitea.check_module_header "$@" \
+      --report-path "$RUNNER_TEMP/module-header-report.json" \
       --include "$CI_MODULE_HEADER_PREFIX" --license-lines 6
+    ;;
+  publish-module-header)
+    python3 -m scripts.ci.gitea.publish_copyright \
+      --report-path "$RUNNER_TEMP/module-header-report.json" \
+      --check-name module-header --description "missing module line(s)"
     ;;
   format)
     python3 -m scripts.ci.gitea.check_clang_format "$@"

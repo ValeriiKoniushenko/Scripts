@@ -2,6 +2,7 @@
 """Check that changed C++ headers declare their CMake module after the license header."""
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -46,6 +47,7 @@ def main() -> int:
                         help="only check headers under this prefix; can repeat")
     parser.add_argument("--license-lines", type=int, required=True,
                         help="number of license lines after the copyright line")
+    parser.add_argument("--report-path", default="module-header-report.json")
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args()
 
@@ -65,14 +67,18 @@ def main() -> int:
         and (not include or file.path.startswith(include))
     ]
 
-    failed = False
+    issues = []
     for path in files:
         issue = check_file(Path(path), header_lines)
         if issue is not None:
-            failed = True
-            print(f"{path}:1: {issue}", file=sys.stderr)
+            issues.append({"path": path, "line": 1, "message": issue})
 
-    if failed:
+    with open(args.report_path, "w") as report:
+        json.dump({"issues": issues}, report, indent=2)
+
+    if issues:
+        for issue in issues:
+            print(f"{issue['path']}:{issue['line']}: {issue['message']}", file=sys.stderr)
         return 1
 
     print(f"Checked {len(files)} changed header(s): module lines are valid.")
