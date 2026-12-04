@@ -44,6 +44,12 @@ DIAG_RE = re.compile(
     r'(?P<level>error|warning|note): (?P<message>.*?)(?: \[(?P<check>[\w,.\-]+)\])?$'
 )
 
+# Compiler errors, not lint findings: clang may fail to parse code that the
+# project's real compiler accepts. clang-tidy emits them even when the check is
+# disabled in .clang-tidy, so they have to be dropped here. Genuine compile
+# errors are caught by the build jobs.
+IGNORED_CHECKS = frozenset({"clang-diagnostic-error"})
+
 DEFAULT_MAX_JOBS = 4
 
 
@@ -275,6 +281,11 @@ def main():
             if not m or m.group("level") == "note":
                 continue
 
+            check = m.group("check") or "clang-tidy"
+            # The name may carry suffixes, e.g. "<check>,-warnings-as-errors".
+            if not IGNORED_CHECKS.isdisjoint(check.split(",")):
+                continue
+
             line_no = int(m.group("line"))
             diagnostic_path = normalize_repo_path(m.group("file"))
             changed_file = changed_by_path.get(diagnostic_path)
@@ -282,18 +293,13 @@ def main():
             if changed_file is None or not is_changed_line(changed_file, line_no):
                 continue
 
-            check = m.group("check") or "clang-tidy"
-
             fp_src = f"{diagnostic_path}:{line_no}:{m.group('col')}:{check}"
             fp = hashlib.md5(fp_src.encode()).hexdigest()
             if fp in seen_fingerprints:
                 continue
             seen_fingerprints.add(fp)
 
-            fails_build = (
-                level_rank[m.group("level")] >= fail_threshold
-                and check != "clang-diagnostic-error"
-            )
+            fails_build = level_rank[m.group("level")] >= fail_threshold
             if fails_build:
                 should_fail = True
 
