@@ -337,7 +337,7 @@ def main():
             print("[gitea] client not configured — skipping review publish")
 
     if issues:
-        print(f"Found {len(issues)} g(s):")
+        print(f"Found {len(issues)} issue(s):")
         for i in issues:
             print(f"  - {i['location']['path']}:{i['location']['lines']['begin']}: {i['description']}")
         if should_fail and not args.dry_run:
