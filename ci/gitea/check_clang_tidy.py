@@ -109,7 +109,7 @@ def publish_inline_review(
             )
 
         summary = "\n".join(
-            f"{issue['location']['path']}: {issue['description']}"
+            f"{issue['location']['path']}:{issue['location']['lines']['begin']}: {issue['description']}"
             for issue in issues
         )
         try:
